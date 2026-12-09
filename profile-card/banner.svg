@@ -8,7 +8,7 @@
   .t-val { font-size: 12.5px; fill: #dcfffa; }
   .t-dim { font-size: 11px; fill: #3a625f; }
   .t-small { font-size: 11px; fill: #74a6a0; }
-  .q1 { fill: #0f4a46; } .q2 { fill: #12625c; } .q3 { fill: #157a72; } .q4 { fill: #18968b; } .q5 { fill: #22b5a6; } .q6 { fill: #3fd3c2; } .q7 { fill: #86eadd; } .q8 { fill: #d4fff8; }
+  
 </style>
 <defs>
   <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
