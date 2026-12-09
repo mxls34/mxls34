@@ -51,10 +51,26 @@ C = {
 LEVELS = ["#0f2328", "#0e6b62", "#12968a", "#22c9b6", "#7ff7e6"]
 LEVEL_NAMES = ["NONE", "FIRST_QUARTILE", "SECOND_QUARTILE", "THIRD_QUARTILE", "FOURTH_QUARTILE"]
 RAMP = " .:-=+*#%@"
-ROW_STEP = 0.045  # seconds between portrait rows appearing
-# Portrait brightness levels 1..8, dark teal to near white.
-PORTRAIT_FILLS = ["#0f4a46", "#12625c", "#157a72", "#18968b", "#22b5a6", "#3fd3c2", "#86eadd", "#d4fff8"]
-PORTRAIT_CSS = " ".join(f".q{i + 1} {{ fill: {c}; }}" for i, c in enumerate(PORTRAIT_FILLS))
+PORTRAIT_REVEAL = 2.9  # seconds the portrait takes to draw itself, top to bottom
+
+# Portrait looks, picked with "portrait_style" in config.json.
+#   cols/rows: glyph grid inside the circle
+#   crop:      square side as a fraction of the subject height (cut-out portraits only)
+#   vignette:  dimming towards the rim, so the face stays the brightest part
+#   edge:      weight of the edge map, which outlines the silhouette
+#   skin:      weight of the warmth channel (red minus blue), which lifts skin above clothes
+#   detail:    local contrast, so eyes and mouth survive the downscale
+#   floor:     lowest brightness inside the subject, so dark hair still shows
+#   fills:     (colour, upper brightness bound) for each shade, darkest first
+_DETAILED_FILLS = ["#0f4a46", "#12625c", "#157a72", "#18968b", "#22b5a6", "#3fd3c2", "#86eadd", "#d4fff8"]
+PORTRAIT_STYLES = {
+    # Big glyphs, the whole bust, three shades of teal.
+    "bold": {"cols": 68, "rows": 40, "crop": 1.0, "vignette": 0.0, "edge": 0.3, "skin": 0.0, "detail": 0.0,
+             "floor": 0.12, "fills": [("#1b7f75", 0.45), ("#2dd4bf", 0.78), ("#b4fff4", 1.01)]},
+    # Small glyphs, closer on the face, eight shades.
+    "detailed": {"cols": 110, "rows": 64, "crop": 0.76, "vignette": 0.1, "edge": 0.05, "skin": 0.5, "detail": 1.8,
+                 "floor": 0.1, "fills": [(c, (i + 1) / 8 if i < 7 else 1.01) for i, c in enumerate(_DETAILED_FILLS)]},
+}
 
 DEFAULT_CONFIG = {
     "username": "",
@@ -65,6 +81,7 @@ DEFAULT_CONFIG = {
     "spoken_languages": "",
     "contact": "",
     "portrait": "profile-card/portrait.png",
+    "portrait_style": "bold",
 }
 
 
@@ -271,7 +288,7 @@ def loop_visible(on: float, off: float, cycle: float, fade_on: float = 0.12, fad
             f'dur="{cycle}s" repeatCount="indefinite"/>')
 
 
-def svg_doc(height: int, body: str, title: str, extra_defs: str = "") -> str:
+def svg_doc(height: int, body: str, title: str, extra_defs: str = "", extra_css: str = "") -> str:
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{height}" viewBox="0 0 {W} {height}" role="img" aria-label="{esc(title)}">
 <title>{esc(title)}</title>
 <style>
@@ -282,7 +299,7 @@ def svg_doc(height: int, body: str, title: str, extra_defs: str = "") -> str:
   .t-val {{ font-size: 12.5px; fill: {C['text']}; }}
   .t-dim {{ font-size: 11px; fill: {C['dim']}; }}
   .t-small {{ font-size: 11px; fill: {C['muted']}; }}
-  {PORTRAIT_CSS}
+  {extra_css}
 </style>
 <defs>
   <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
@@ -351,15 +368,12 @@ def load_portrait(cfg: dict, data: dict, override: str | None) -> Image.Image | 
         return None
 
 
-def ascii_portrait(img: Image.Image, cols: int, rows: int, crop: float = 0.76, vignette: float = 0.1,
-                   edge: float = 0.05, gamma: float = 1.0, skin: float = 0.5,
-                   detail: float = 1.8) -> list[list[tuple[str, int]]]:
-    """Return rows of (char, level) inside a circle; level 0 = blank, 1..8 = brightness.
-
-    crop: square side as a fraction of the subject height (cut-out portraits only).
-    vignette: how much to dim towards the rim so the face stays the brightest part.
-    skin: weight of the warmth channel (red minus blue), which lifts skin above clothes.
-    """
+def ascii_portrait(img: Image.Image, style: dict) -> list[list[tuple[str, int]]]:
+    """Return rows of (char, shade) inside a circle; shade 0 = blank, 1.. = index into style fills + 1."""
+    cols, rows = style["cols"], style["rows"]
+    crop, vignette, edge = style["crop"], style["vignette"], style["edge"]
+    skin, detail, floor = style["skin"], style["detail"], style["floor"]
+    bounds = [bound for _, bound in style["fills"]]
     alpha = img.getchannel("A")
     has_cutout = alpha.getextrema()[0] < 250
     if has_cutout:
@@ -401,16 +415,16 @@ def ascii_portrait(img: Image.Image, cols: int, rows: int, crop: float = 0.76, v
                 row.append((" ", 0))
                 continue
             v = small.getpixel((x, y)) / 255 * (1 - edge) + small_e.getpixel((x, y)) / 255 * edge
-            v = (v ** gamma) * (1 - vignette * (dx * dx + dy * dy))
-            v = 0.1 + 0.9 * v
+            v *= 1 - vignette * (dx * dx + dy * dy)
+            v = floor + (1 - floor) * v
             ch = RAMP[min(len(RAMP) - 1, int(v * len(RAMP)))]
-            level = min(len(PORTRAIT_FILLS), 1 + int(v * len(PORTRAIT_FILLS)))
-            row.append((ch, level if ch != " " else 0))
+            shade = 1 + next((i for i, bound in enumerate(bounds) if v < bound), len(bounds) - 1)
+            row.append((ch, shade if ch != " " else 0))
         out.append(row)
     return out
 
 
-def portrait_rows_svg(grid, x0: float, y0: float, cw: float, lh: float, cycle: float) -> str:
+def portrait_rows_svg(grid, x0: float, y0: float, cw: float, lh: float, cycle: float, row_step: float) -> str:
     parts = []
     for i, row in enumerate(grid):
         line = "".join(ch for ch, _ in row)
@@ -429,7 +443,7 @@ def portrait_rows_svg(grid, x0: float, y0: float, cw: float, lh: float, cycle: f
         if buf:
             runs.append((cur, buf))
         spans = "".join(f'<tspan class="q{lv}">{esc(txt)}</tspan>' for lv, txt in runs)
-        on = 0.6 + i * ROW_STEP
+        on = 0.6 + i * row_step
         parts.append(
             f'<text x="{x0 + start * cw:.2f}" y="{y0 + (i + 0.8) * lh:.2f}" font-size="{lh:.2f}" '
             f'textLength="{(end - start) * cw:.2f}" lengthAdjust="spacingAndGlyphs" xml:space="preserve">'
@@ -585,12 +599,20 @@ def render_profile_scan(data: dict, cfg: dict, portrait: Image.Image | None) -> 
     # ---- left: VISUAL.MAP
     lx, ly, lw, lh_ = 24, 60, 404, 416
     cx, cy, r = lx + lw / 2, ly + 34 + (lh_ - 34) / 2, 170
-    cols, rows = 110, 64
+    style_name = cfg.get("portrait_style") or "bold"
+    if style_name not in PORTRAIT_STYLES:
+        print(f"warning: unknown portrait_style {style_name!r}, using 'bold' "
+              f"(choose from: {', '.join(PORTRAIT_STYLES)})", file=sys.stderr)
+        style_name = "bold"
+    style = PORTRAIT_STYLES[style_name]
+    cols, rows = style["cols"], style["rows"]
+    row_step = PORTRAIT_REVEAL / rows
+    shade_css = " ".join(f".q{i + 1} {{ fill: {c}; }}" for i, (c, _) in enumerate(style["fills"]))
     cw, lh = 2 * r / cols, 2 * r / rows
     ax, ay = cx - r, cy - r
     if portrait is not None:
-        grid = ascii_portrait(portrait, cols, rows)
-        art = portrait_rows_svg(grid, ax, ay, cw, lh, cycle)
+        grid = ascii_portrait(portrait, style)
+        art = portrait_rows_svg(grid, ax, ay, cw, lh, cycle, row_step)
         src_note = f"{cols}×{rows} glyphs · ramp &quot;{esc(RAMP.strip())}&quot;"
     else:
         art = f'<text x="{cx}" y="{cy}" text-anchor="middle" class="t-head">NO SIGNAL</text>'
@@ -616,8 +638,8 @@ def render_profile_scan(data: dict, cfg: dict, portrait: Image.Image | None) -> 
 {art}
 </g>
 <rect x="{ax - 8}" y="{scan_top}" width="{2 * r + 16}" height="6" fill="url(#scanbar)" opacity="0">
-  <animate attributeName="y" values="{scan_top};{scan_top};{scan_bot};{scan_bot}" keyTimes="{kt(0, 0.6, 0.6 + rows * ROW_STEP, cycle, total=cycle)}" dur="{cycle}s" repeatCount="indefinite"/>
-  <animate attributeName="opacity" values="0;0;0.9;0.9;0;0" keyTimes="{kt(0, 0.55, 0.65, 0.5 + rows * ROW_STEP, 0.7 + rows * ROW_STEP, cycle, total=cycle)}" dur="{cycle}s" repeatCount="indefinite"/>
+  <animate attributeName="y" values="{scan_top};{scan_top};{scan_bot};{scan_bot}" keyTimes="{kt(0, 0.6, 0.6 + rows * row_step, cycle, total=cycle)}" dur="{cycle}s" repeatCount="indefinite"/>
+  <animate attributeName="opacity" values="0;0;0.9;0.9;0;0" keyTimes="{kt(0, 0.55, 0.65, 0.5 + rows * row_step, 0.7 + rows * row_step, cycle, total=cycle)}" dur="{cycle}s" repeatCount="indefinite"/>
 </rect>
 """
 
@@ -695,7 +717,7 @@ def render_profile_scan(data: dict, cfg: dict, portrait: Image.Image | None) -> 
 {right}
 <rect x="8" y="44" width="{W - 16}" height="{H - 52}" fill="url(#scanlines)" opacity="0.3"/>
 """
-    return svg_doc(H, body, f"Profile scan of @{login}", defs)
+    return svg_doc(H, body, f"Profile scan of @{login}", defs, shade_css)
 
 
 def calendar_weeks(data: dict) -> list[list[tuple[str, int, int]]]:
