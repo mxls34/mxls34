@@ -1,0 +1,52 @@
+name: Profile-Card
+
+# Re-renders the animated terminal cards in profile-card/ with fresh GitHub stats.
+on:
+  schedule:
+    - cron: "17 17 * * *"   # daily, 00:17 Bangkok time
+  push:
+    branches: [main]
+    paths:
+      - "scripts/profile_card.py"
+      - "profile-card/config.json"
+      - "profile-card/portrait.png"
+      - ".github/workflows/profile-card.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: profile-card
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Pillow
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow
+
+      - name: Render cards
+        env:
+          # Add a PROFILE_TOKEN secret (classic PAT, read:user) to count private contributions too.
+          GITHUB_TOKEN: ${{ secrets.PROFILE_TOKEN || secrets.GITHUB_TOKEN }}
+          PROFILE_LOGIN: ${{ github.repository_owner }}
+        run: '"$RUNNER_TEMP/venv/bin/python" scripts/profile_card.py'
+
+      - name: Commit & push
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add profile-card
+          git diff --cached --quiet && exit 0
+          git commit -m "Update profile cards"
+          for attempt in 1 2 3; do
+            git pull --rebase && git push && exit 0
+            sleep 10
+          done
+          exit 1
