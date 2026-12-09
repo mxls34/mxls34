@@ -1,0 +1,10 @@
+{
+  "_help": "Edit these to change the profile cards. Empty strings fall back to your GitHub profile. The workflow re-renders the cards whenever this file changes.",
+  "username": "mxls34",
+  "banner_text": "",
+  "tagline": "",
+  "role": "",
+  "status": "Building | Learning | Shipping",
+  "contact": "",
+  "portrait": "profile-card/portrait.png"
+}
