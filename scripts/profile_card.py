@@ -48,7 +48,7 @@ C = {
     "muted": "#74a6a0",
     "dim": "#3a625f",
 }
-LEVELS = ["#0f2328", "#0c4a45", "#0f766e", "#14b8a6", "#5eead4"]
+LEVELS = ["#0f2328", "#0e6b62", "#12968a", "#22c9b6", "#7ff7e6"]
 LEVEL_NAMES = ["NONE", "FIRST_QUARTILE", "SECOND_QUARTILE", "THIRD_QUARTILE", "FOURTH_QUARTILE"]
 RAMP = " .:-=+*#%@"
 ROW_STEP = 0.045  # seconds between portrait rows appearing
@@ -62,6 +62,7 @@ DEFAULT_CONFIG = {
     "tagline": "",
     "role": "",
     "status": "Building | Learning | Shipping",
+    "spoken_languages": "",
     "contact": "",
     "portrait": "profile-card/portrait.png",
 }
@@ -628,7 +629,8 @@ def render_profile_scan(data: dict, cfg: dict, portrait: Image.Image | None) -> 
         ("Handle", f"@{login}"),
         ("Role", role),
         ("Status", cfg.get("status") or "Online"),
-        ("Languages", ", ".join(data["languages"]) if data["languages"] else "syncing…"),
+        *([("Languages", cfg["spoken_languages"])] if cfg.get("spoken_languages") else []),
+        ("Code", ", ".join(data["languages"]) if data["languages"] else "syncing…"),
         ("Repositories", fmt_num(data["repos"])),
         ("Contributions", fmt_num(data["total_all"])),
         ("Stars", fmt_num(data["stars"])),
@@ -636,25 +638,30 @@ def render_profile_scan(data: dict, cfg: dict, portrait: Image.Image | None) -> 
         ("Active Days", fmt_num(data["active_days"])),
         ("Contact", cfg.get("contact") or f"github.com/{login}"),
     ]
-    row_h = 31
     top = ry + 34
-    kx, vx = rx + 18, rx + 150
+    row_h = min(31.0, (rh - 34 - 40) / len(rows_info))
+    kx, vx = rx + 18, rx + 132
     vmax = rx + rw - 18 - vx
+    char_w = 7.55  # approximate advance of the 12.5px monospace value font
     info, clips = [], []
     for i, (key, value) in enumerate(rows_info):
         y = top + i * row_h
+        base = y + row_h * 0.65
         t = 0.8 + i * 0.18
-        value = clip_text(value, 34)
+        value = clip_text(value, 44)
+        # Squeeze values that would overflow the panel instead of cutting them off.
+        fit = (f' textLength="{vmax}" lengthAdjust="spacingAndGlyphs"'
+               if len(value) * char_w > vmax else "")
         clips.append(
-            f'<clipPath id="v{i}"><rect x="{vx}" y="{y + 4}" width="{vmax}" height="{row_h - 6}">'
+            f'<clipPath id="v{i}"><rect x="{vx}" y="{y + 3:.1f}" width="{vmax}" height="{row_h - 4:.1f}">'
             f'<animate attributeName="width" values="0;0;{vmax}" keyTimes="{kt(0, t + 0.1, t + 0.6, total=t + 0.6)}" '
             f'dur="{t + 0.6:.2f}s" fill="freeze"/></rect></clipPath>'
         )
         info.append(
             f'<g>{fade_in(t, 0.3)}'
-            f'<text x="{kx}" y="{y + 20}" class="t-key">{esc(key)}</text>'
-            f'<text x="{vx}" y="{y + 20}" class="t-val" clip-path="url(#v{i})">{esc(value)}</text>'
-            + (f'<line x1="{rx + 12}" y1="{y + row_h}" x2="{rx + rw - 12}" y2="{y + row_h}" stroke="{C["line"]}"/>'
+            f'<text x="{kx}" y="{base:.1f}" class="t-key">{esc(key)}</text>'
+            f'<text x="{vx}" y="{base:.1f}" class="t-val"{fit} clip-path="url(#v{i})">{esc(value)}</text>'
+            + (f'<line x1="{rx + 12}" y1="{y + row_h:.1f}" x2="{rx + rw - 12}" y2="{y + row_h:.1f}" stroke="{C["line"]}"/>'
                if i < len(rows_info) - 1 else "")
             + "</g>"
         )
